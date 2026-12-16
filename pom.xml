@@ -38,10 +38,14 @@
             <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-core</artifactId>
             <version>6.4.1.Final</version>
+            <!-- Fourni par WildFly : evite les conflits de classes dans le conteneur -->
+            <scope>provided</scope>
         </dependency>
     </dependencies>
 
     <build>
+        <!-- WAR nomme covoiturage.war : application servie sur /covoiturage/ -->
+        <finalName>covoiturage</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
