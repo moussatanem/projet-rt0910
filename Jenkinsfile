@@ -12,6 +12,17 @@ pipeline {
                 sh 'mvn -B clean package -DskipTests'
             }
         }
+
+        stage('Tests unitaires') {
+            steps {
+                sh 'mvn -B test'
+            }
+            post {
+                always {
+                    junit 'target/surefire-reports/*.xml'
+                }
+            }
+        }
     }
 
     post {
