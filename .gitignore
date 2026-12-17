@@ -11,3 +11,4 @@ tests/e2e/test-results/
 tests/e2e/report.xml
 __pycache__/
 .pytest_cache/
+tests/charge/locust-report.html

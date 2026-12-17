@@ -139,6 +139,32 @@ pipeline {
                 }
             }
         }
+
+        stage('Charge Locust') {
+            steps {
+                // 50 utilisateurs, 5 nouveaux par seconde, pendant 2 minutes.
+                // Locust renvoie un code d'erreur si une requete echoue, ce qui fait echouer l'etape.
+                sh '''
+                    docker run --rm --user "$(id -u):$(id -g)" \
+                        -v "$WORKSPACE/tests/charge:/mnt/locust" -w /mnt/locust \
+                        locustio/locust:2.48.0 \
+                        -f locustfile.py --headless -u 50 -r 5 -t 2m \
+                        --host http://$PROD:8080 --html locust-report.html
+                '''
+            }
+            post {
+                always {
+                    publishHTML(target: [
+                        reportDir: 'tests/charge',
+                        reportFiles: 'locust-report.html',
+                        reportName: 'Rapport Locust',
+                        keepAll: true,
+                        alwaysLinkToLastBuild: true,
+                        allowMissing: true
+                    ])
+                }
+            }
+        }
     }
 
     post {
