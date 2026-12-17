@@ -1,3 +1,13 @@
 target/
 
 new
+
+notes.md
+
+
+plan.md
+rapport/
+tests/e2e/test-results/
+tests/e2e/report.xml
+__pycache__/
+.pytest_cache/

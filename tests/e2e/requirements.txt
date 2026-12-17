@@ -1,0 +1,5 @@
+# La version de playwright doit correspondre a celle de l'image
+# mcr.microsoft.com/playwright/python:v1.66.0-noble (navigateurs deja installes)
+playwright==1.66.0
+pytest==8.4.2
+pytest-playwright==0.7.1

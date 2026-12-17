@@ -5,6 +5,7 @@ pipeline {
         REGISTRY = '10.11.15.33:5000'
         IMAGE    = "${REGISTRY}/covoiturage:${BUILD_NUMBER}"
         PREPROD  = '10.11.15.34'
+        PLAYWRIGHT_IMAGE = 'mcr.microsoft.com/playwright/python:v1.66.0-noble'
     }
 
     tools {
@@ -60,6 +61,28 @@ pipeline {
                     echo "Preprod injoignable (dernier code HTTP : $code)"
                     exit 1
                 '''
+            }
+        }
+
+        stage('Tests E2E') {
+            steps {
+                // Playwright et Chromium sont fournis par l'image : rien a installer sur Jenkins.
+                // --user : les fichiers produits appartiennent a jenkins et non a root.
+                sh '''
+                    rm -rf tests/e2e/report.xml tests/e2e/test-results
+                    docker run --rm --ipc=host \
+                        --user "$(id -u):$(id -g)" -e HOME=/tmp \
+                        -v "$WORKSPACE/tests/e2e:/tests" -w /tests \
+                        -e BASE_URL=http://$PREPROD:8080/covoiturage \
+                        $PLAYWRIGHT_IMAGE \
+                        sh -c "pip install -q --user -r requirements.txt && python -m pytest -v --junitxml=report.xml"
+                '''
+            }
+            post {
+                always {
+                    junit 'tests/e2e/report.xml'
+                    archiveArtifacts artifacts: 'tests/e2e/test-results/**', allowEmptyArchive: true
+                }
             }
         }
     }
