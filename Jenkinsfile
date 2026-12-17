@@ -5,6 +5,7 @@ pipeline {
         REGISTRY = '10.11.15.33:5000'
         IMAGE    = "${REGISTRY}/covoiturage:${BUILD_NUMBER}"
         PREPROD  = '10.11.15.34'
+        PROD     = '10.11.15.35'
         PLAYWRIGHT_IMAGE = 'mcr.microsoft.com/playwright/python:v1.66.0-noble'
     }
 
@@ -82,6 +83,59 @@ pipeline {
                 always {
                     junit 'tests/e2e/report.xml'
                     archiveArtifacts artifacts: 'tests/e2e/test-results/**', allowEmptyArchive: true
+                }
+            }
+        }
+
+        stage('Deploy prod') {
+            options {
+                // Sans validation dans les 30 minutes, le build est annule et la prod ne change pas
+                timeout(time: 30, unit: 'MINUTES')
+            }
+            input {
+                message "Deployer le build ${BUILD_NUMBER} (valide en preprod) en production ?"
+                ok 'Deployer en prod'
+            }
+            steps {
+                sshagent(['deploy-ssh']) {
+                    sh '''
+                        # Image actuellement en prod, gardee pour un eventuel retour arriere
+                        PREVIOUS=$(ssh moussa@$PROD "docker inspect --format '{{.Config.Image}}' covoit-prod 2>/dev/null" || true)
+                        echo "Version en prod avant deploiement : ${PREVIOUS:-aucune}"
+
+                        deployer() {
+                            ssh moussa@$PROD "set -e
+                                docker pull $1
+                                docker rm -f covoit-prod 2>/dev/null || true
+                                docker run -d --name covoit-prod --restart=unless-stopped -p 8080:8080 $1"
+                        }
+
+                        attendre() {
+                            for i in $(seq 1 60); do
+                                code=$(curl -s -o /dev/null -w "%{http_code}" http://$PROD:8080/covoiturage/ || true)
+                                if [ "$code" = "200" ]; then
+                                    echo "Prod OK apres $((i * 2)) s"
+                                    return 0
+                                fi
+                                sleep 2
+                            done
+                            echo "Prod injoignable (dernier code HTTP : $code)"
+                            return 1
+                        }
+
+                        deployer "$IMAGE"
+                        if attendre; then
+                            exit 0
+                        fi
+
+                        # La nouvelle version ne repond pas : retour a la version precedente
+                        if [ -n "$PREVIOUS" ]; then
+                            echo "Rollback vers $PREVIOUS"
+                            deployer "$PREVIOUS"
+                            attendre
+                        fi
+                        exit 1
+                    '''
                 }
             }
         }
