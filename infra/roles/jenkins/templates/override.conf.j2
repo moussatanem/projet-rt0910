@@ -1,0 +1,6 @@
+# Jenkins 2.580 exige Java 21 ; le reste du systeme garde Java 17
+[Service]
+Environment="JAVA_HOME={{ java21_home }}"
+Environment="JAVA_OPTS=-Djava.awt.headless=true -Djenkins.install.runSetupWizard=false"
+Environment="CASC_JENKINS_CONFIG=/var/lib/jenkins/casc.yaml"
+EnvironmentFile=/etc/jenkins/secrets.env

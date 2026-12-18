@@ -1,0 +1,180 @@
+# --- Java et outils de build
+- name: Java 17 (builds), Java 21 (service Jenkins), Maven et Git
+  ansible.builtin.apt:
+    name: [openjdk-17-jdk, openjdk-21-jre-headless, maven, git, fontconfig]
+    update_cache: true
+
+- name: Java 17 reste la version par defaut du systeme
+  # Sans cela, Java 21, installe apres, deviendrait la version par defaut
+  community.general.alternatives:
+    name: java
+    path: "{{ java17_home }}/bin/java"
+
+# --- Paquet Jenkins
+- name: Cle du depot Jenkins
+  ansible.builtin.get_url:
+    url: "{{ jenkins_cle_apt }}"
+    dest: /etc/apt/keyrings/jenkins-keyring.asc
+    mode: "0644"
+
+- name: Depot Jenkins LTS
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/"
+    filename: jenkins
+
+- name: Dossiers de configuration du service
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [/etc/systemd/system/jenkins.service.d, /etc/jenkins]
+
+- name: Service Jenkins sous Java 21, configure par JCasC, sans assistant
+  ansible.builtin.template:
+    src: override.conf.j2
+    dest: /etc/systemd/system/jenkins.service.d/override.conf
+    mode: "0644"
+  notify: Redemarrer Jenkins
+
+- name: Secrets lus par JCasC (lisibles par root seul, systemd les transmet au service)
+  ansible.builtin.template:
+    src: secrets.env.j2
+    dest: /etc/jenkins/secrets.env
+    mode: "0600"
+  no_log: true
+  notify: Redemarrer Jenkins
+
+- name: Le paquet Jenkins est-il deja installe ?
+  ansible.builtin.stat:
+    path: /usr/share/java/jenkins.war
+  register: war_jenkins
+
+- name: Empeche le demarrage automatique pendant l'installation (pas de Jenkins sans securite)
+  ansible.builtin.copy:
+    dest: /usr/sbin/policy-rc.d
+    content: "#!/bin/sh\nexit 101\n"
+    mode: "0755"
+  when: not war_jenkins.stat.exists
+
+- name: Jenkins
+  ansible.builtin.apt:
+    name: jenkins
+    update_cache: true
+  notify: Redemarrer Jenkins
+
+- name: Retire le blocage du demarrage
+  ansible.builtin.file:
+    path: /usr/sbin/policy-rc.d
+    state: absent
+
+- name: Jenkins peut construire des images et lancer des conteneurs
+  ansible.builtin.user:
+    name: jenkins
+    groups: docker
+    append: true
+  notify: Redemarrer Jenkins
+
+# --- Cle SSH de Jenkins (deploiement et acces au depot Git)
+- name: Dossier SSH de jenkins
+  ansible.builtin.file:
+    path: /var/lib/jenkins/.ssh
+    state: directory
+    owner: jenkins
+    group: jenkins
+    mode: "0700"
+
+- name: Paire de cles ed25519 de l'utilisateur jenkins
+  ansible.builtin.command: ssh-keygen -t ed25519 -N "" -C jenkins@ci -f /var/lib/jenkins/.ssh/id_ed25519
+  args:
+    creates: /var/lib/jenkins/.ssh/id_ed25519
+  become_user: jenkins
+
+- name: Lecture de la cle publique
+  ansible.builtin.slurp:
+    src: /var/lib/jenkins/.ssh/id_ed25519.pub
+  register: cle_jenkins
+
+- name: Cle publique gardee pour les autres machines
+  ansible.builtin.set_fact:
+    cle_publique_jenkins: "{{ cle_jenkins.content | b64decode | trim }}"
+
+- name: Empreintes SSH du depot local et des serveurs
+  ansible.builtin.command: "ssh-keyscan -T 5 -t ed25519 {{ item }}"
+  loop: "{{ ['localhost'] + groups['serveurs'] | map('extract', hostvars, 'ansible_host') | list }}"
+  register: empreintes
+  changed_when: false
+
+- name: Serveurs connus de Jenkins (sinon la premiere connexion SSH est bloquee)
+  ansible.builtin.known_hosts:
+    path: /var/lib/jenkins/.ssh/known_hosts
+    name: "{{ item.item }}"
+    key: "{{ item.stdout }}"
+  loop: "{{ empreintes.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: known_hosts appartient a jenkins
+  ansible.builtin.file:
+    path: /var/lib/jenkins/.ssh/known_hosts
+    owner: jenkins
+    group: jenkins
+    mode: "0644"
+
+# --- Plugins, installes avant le premier demarrage
+- name: Outil d'installation des plugins
+  ansible.builtin.get_url:
+    url: "https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/{{ plugin_manager_version }}/jenkins-plugin-manager-{{ plugin_manager_version }}.jar"
+    dest: /opt/jenkins-plugin-manager.jar
+    mode: "0644"
+
+- name: Liste des plugins
+  ansible.builtin.copy:
+    dest: /var/lib/jenkins/plugins.txt
+    content: "{{ jenkins_plugins | join('\n') }}\n"
+    owner: jenkins
+    group: jenkins
+    mode: "0644"
+  register: liste_plugins
+
+- name: Plugins deja installes ?
+  ansible.builtin.stat:
+    path: /var/lib/jenkins/plugins/configuration-as-code.jpi
+  register: plugin_casc
+
+- name: Telechargement des plugins et de leurs dependances
+  ansible.builtin.command: >
+    {{ java21_home }}/bin/java -jar /opt/jenkins-plugin-manager.jar
+    --war /usr/share/java/jenkins.war
+    --plugin-download-directory /var/lib/jenkins/plugins
+    --plugin-file /var/lib/jenkins/plugins.txt
+  become_user: jenkins
+  when: liste_plugins.changed or not plugin_casc.stat.exists
+  notify: Redemarrer Jenkins
+
+# --- Configuration as Code : securite, outils, credentials et job
+- name: Configuration de Jenkins (JCasC)
+  ansible.builtin.template:
+    src: casc.yaml.j2
+    dest: /var/lib/jenkins/casc.yaml
+    owner: jenkins
+    group: jenkins
+    mode: "0640"
+  notify: Redemarrer Jenkins
+
+- name: Applique la configuration
+  ansible.builtin.meta: flush_handlers
+
+- name: Jenkins demarre avec la machine
+  ansible.builtin.service:
+    name: jenkins
+    state: started
+    enabled: true
+
+- name: Attente de Jenkins
+  ansible.builtin.uri:
+    url: "{{ jenkins_url }}/login"
+    status_code: 200
+  register: page_login
+  until: page_login.status == 200
+  retries: 60
+  delay: 5

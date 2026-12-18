@@ -1,0 +1,40 @@
+# Utilisateur des VM, utilise par Ansible et par Jenkins pour deployer
+utilisateur_deploiement: moussa
+
+# Registre Docker sur la VM1
+registre: "{{ hostvars[groups['ci'][0]].ansible_host }}:5000"
+
+# Architecture Debian (amd64 sur les VM du TP)
+arch_deb: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+java17_home: "/usr/lib/jvm/java-17-openjdk-{{ arch_deb }}"
+java21_home: "/usr/lib/jvm/java-21-openjdk-{{ arch_deb }}"
+
+# Jenkins
+jenkins_admin: admin
+jenkins_url: http://localhost:8080
+jenkins_cle_apt: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+plugin_manager_version: 2.13.2
+jenkins_plugins:
+  - configuration-as-code
+  - job-dsl
+  - workflow-aggregator
+  - pipeline-stage-view
+  - git
+  - ssh-agent
+  - ssh-credentials
+  - plain-credentials
+  - credentials-binding
+  - docker-workflow
+  - junit
+  - htmlpublisher
+  - timestamper
+
+# Depot Git
+depot_git: /srv/git/covoiturage.git
+# Cle publique du poste de developpement, autorisee a pousser sur le depot
+cle_ssh_developpeur: "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"
+
+# Secrets : definis, chiffres, dans group_vars/all/vault.yml (voir vault.yml.exemple)
+jenkins_admin_password: "{{ vault_jenkins_admin_password }}"
+db_password_preprod: "{{ vault_db_password_preprod }}"
+db_password_prod: "{{ vault_db_password_prod }}"

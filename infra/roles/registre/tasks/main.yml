@@ -1,0 +1,11 @@
+- name: Le registre existe-t-il deja ?
+  ansible.builtin.command: docker inspect registry
+  register: registre_existant
+  changed_when: false
+  failed_when: false
+
+- name: Registre Docker local (port 5000), images gardees dans un volume
+  ansible.builtin.command: >
+    docker run -d --name registry --restart=always
+    -p 5000:5000 -v registry_data:/var/lib/registry registry:2
+  when: registre_existant.rc != 0

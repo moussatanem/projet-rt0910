@@ -1,0 +1,5 @@
+# A copier en group_vars/all/vault.yml puis chiffrer : ansible-vault encrypt group_vars/all/vault.yml
+# Mots de passe generes par exemple avec : openssl rand -hex 16
+vault_jenkins_admin_password: changer-moi
+vault_db_password_preprod: changer-moi
+vault_db_password_prod: changer-moi

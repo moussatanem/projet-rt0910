@@ -1,0 +1,78 @@
+# Configuration de Jenkins, generee par Ansible et appliquee a chaque demarrage.
+# Les ${...} sont resolus par Jenkins (variables de /etc/jenkins/secrets.env ou fichiers).
+jenkins:
+  systemMessage: "BlaBlaCovoit : instance configuree par Ansible (JCasC)"
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "{{ jenkins_admin }}"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+unclassified:
+  location:
+    url: "http://{{ ansible_host }}:8080/"
+
+tool:
+  jdk:
+    installations:
+      - name: "JDK17"
+        home: "{{ java17_home }}"
+  maven:
+    installations:
+      - name: "Maven3"
+        home: "/usr/share/maven"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: "deploy-ssh"
+              username: "{{ utilisateur_deploiement }}"
+              description: "Deploiement sur la preprod et la prod"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/var/lib/jenkins/.ssh/id_ed25519}"
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: "git-local"
+              username: "git"
+              description: "Depot Git de la VM1, via SSH sur localhost"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${readFile:/var/lib/jenkins/.ssh/id_ed25519}"
+          - string:
+              scope: GLOBAL
+              id: "db-password-preprod"
+              description: "Mot de passe PostgreSQL de la preprod"
+              secret: "${DB_PASSWORD_PREPROD}"
+          - string:
+              scope: GLOBAL
+              id: "db-password-prod"
+              description: "Mot de passe PostgreSQL de la prod"
+              secret: "${DB_PASSWORD_PROD}"
+
+jobs:
+  - script: |
+      pipelineJob('covoiturage') {
+        description('Pipeline BlaBlaCovoit : build, tests, image, preprod, E2E, prod, charge')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('ssh://git@localhost{{ depot_git }}')
+                  credentials('git-local')
+                }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }

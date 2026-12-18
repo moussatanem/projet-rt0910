@@ -1,0 +1,46 @@
+- name: Paquets necessaires au depot Docker
+  ansible.builtin.apt:
+    name: [ca-certificates, curl]
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Dossier des cles APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Cle du depot officiel de Docker
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Depot officiel de Docker (plus a jour que le paquet docker.io d'Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "deb [arch={{ arch_deb }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+    filename: docker
+
+- name: Docker Engine
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin]
+    update_cache: true
+
+- name: Registre de la VM1 accepte en HTTP
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+  notify: Redemarrer Docker
+
+- name: Docker demarre avec la machine
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: L'utilisateur de deploiement peut utiliser Docker
+  ansible.builtin.user:
+    name: "{{ utilisateur_deploiement }}"
+    groups: docker
+    append: true

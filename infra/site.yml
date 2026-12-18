@@ -1,0 +1,20 @@
+# Reinstalle toute la plateforme : ansible-playbook site.yml --ask-vault-pass
+- name: Docker sur les trois machines
+  hosts: all
+  become: true
+  roles:
+    - docker
+
+- name: Machine CI (VM1) - registre, Jenkins, depot Git
+  hosts: ci
+  become: true
+  roles:
+    - registre
+    - jenkins
+    - git
+
+- name: Serveurs de preproduction et de production (VM2, VM3)
+  hosts: serveurs
+  become: true
+  roles:
+    - serveur

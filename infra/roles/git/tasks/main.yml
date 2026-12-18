@@ -1,0 +1,65 @@
+- name: git-shell autorise comme shell de connexion
+  ansible.builtin.lineinfile:
+    path: /etc/shells
+    line: /usr/bin/git-shell
+
+- name: Utilisateur git (push et pull uniquement, pas de session interactive)
+  ansible.builtin.user:
+    name: git
+    system: true
+    shell: /usr/bin/git-shell
+    home: /srv/git
+    create_home: true
+
+- name: Depot bare
+  ansible.builtin.command: git init --bare -b main {{ depot_git }}
+  args:
+    creates: "{{ depot_git }}/HEAD"
+  become_user: git
+
+- name: Acces au depot pour Jenkins et pour le poste de developpement
+  ansible.posix.authorized_key:
+    user: git
+    key: "{{ item }}"
+  loop:
+    - "{{ cle_publique_jenkins }}"
+    - "{{ cle_ssh_developpeur }}"
+
+- name: Hook post-receive (declenche le pipeline a chaque push sur main)
+  ansible.builtin.template:
+    src: post-receive.j2
+    dest: "{{ depot_git }}/hooks/post-receive"
+    owner: git
+    group: git
+    mode: "0755"
+
+# Le hook s'authentifie aupres de Jenkins avec un token API, cree une seule fois
+- name: Token du hook deja present ?
+  ansible.builtin.stat:
+    path: /srv/git/.jenkins-auth
+  register: token_hook
+
+- name: Creation d'un token API Jenkins pour le hook
+  community.general.jenkins_script:
+    url: "{{ jenkins_url }}"
+    user: "{{ jenkins_admin }}"
+    password: "{{ jenkins_admin_password }}"
+    script: |
+      import jenkins.security.ApiTokenProperty
+      def utilisateur = hudson.model.User.getById('{{ jenkins_admin }}', false)
+      def token = utilisateur.getProperty(ApiTokenProperty).tokenStore.generateNewToken('hook-git')
+      utilisateur.save()
+      print(token.plainValue)
+  register: nouveau_token
+  when: not token_hook.stat.exists
+  no_log: true
+
+- name: Token stocke, lisible par l'utilisateur git seul
+  ansible.builtin.copy:
+    dest: /srv/git/.jenkins-auth
+    content: "{{ jenkins_admin }}:{{ nouveau_token.output | trim }}"
+    owner: git
+    group: git
+    mode: "0600"
+  when: not token_hook.stat.exists
+  no_log: true

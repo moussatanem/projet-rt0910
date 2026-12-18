@@ -12,3 +12,8 @@ tests/e2e/report.xml
 __pycache__/
 .pytest_cache/
 tests/charge/locust-report.html
+
+
+example/
+# Secrets Ansible (meme chiffres, ils restent hors du depot)
+infra/group_vars/all/vault.yml

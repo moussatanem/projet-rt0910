@@ -1,0 +1,6 @@
+# Sur la VM2 et la VM3, il suffit de Docker (role docker) et de l'acces SSH de Jenkins :
+# la base PostgreSQL et l'application sont creees par le premier deploiement.
+- name: Jenkins peut se connecter pour deployer
+  ansible.posix.authorized_key:
+    user: "{{ utilisateur_deploiement }}"
+    key: "{{ hostvars[groups['ci'][0]].cle_publique_jenkins }}"

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Declenche le pipeline Jenkins a chaque push sur main
+while read oldrev newrev ref; do
+    if [ "$ref" = "refs/heads/main" ]; then
+        if curl -fsS -X POST -u "$(cat /srv/git/.jenkins-auth)" {{ jenkins_url }}/job/covoiturage/build; then
+            echo "Jenkins : build declenche pour $newrev"
+        else
+            echo "Jenkins : echec du declenchement" >&2
+        fi
+    fi
+done
