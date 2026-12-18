@@ -17,3 +17,6 @@ tests/charge/locust-report.html
 example/
 # Secrets Ansible (meme chiffres, ils restent hors du depot)
 infra/group_vars/all/vault.yml
+
+# Fichiers systeme macOS
+.DS_Store
