@@ -151,14 +151,17 @@ pipeline {
 
         stage('Charge Locust') {
             steps {
-                // 50 utilisateurs, 5 nouveaux par seconde, pendant 2 minutes.
-                // L'etape echoue si une requete echoue ou si le 95e centile depasse P95_MAX_MS.
+                // Montee par paliers de 50 a 1000 utilisateurs, 30 s chacun : le test s'arrete au premier
+                // palier qui ne tient pas (plus de 1 % d'erreurs ou 95e centile au-dela de 1 s).
+                // L'etape echoue si l'application ne tient pas au moins 250 utilisateurs.
+                // --processes -1 : un processus Locust par coeur de la VM1, pour generer 1000 utilisateurs.
                 sh '''
                     docker run --rm --user "$(id -u):$(id -g)" \
-                        -e P95_MAX_MS=500 -e TAUX_ECHEC_MAX=0 \
+                        -e PALIERS=50,100,250,500,750,1000 -e DUREE_PALIER=30 -e VITESSE=50 \
+                        -e TAUX_ECHEC_MAX=0.01 -e P95_MAX_MS=1000 -e CAPACITE_MIN=250 \
                         -v "$WORKSPACE/tests/charge:/mnt/locust" -w /mnt/locust \
                         locustio/locust:2.48.0 \
-                        -f locustfile.py --headless -u 50 -r 5 -t 2m \
+                        -f locustfile.py --headless --processes -1 \
                         --host http://$PROD:8080 --html locust-report.html
                 '''
             }
