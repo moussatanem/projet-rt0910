@@ -1,6 +1,11 @@
 pipeline {
     agent any
 
+    options {
+        // Les journaux sont legers, les WAR archives beaucoup moins : on garde 30 builds, 5 WAR
+        buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '5'))
+    }
+
     environment {
         REGISTRY = '10.11.15.33:5000'
         IMAGE    = "${REGISTRY}/covoiturage:${BUILD_NUMBER}"
@@ -41,13 +46,16 @@ pipeline {
 
         stage('Deploy preprod') {
             steps {
-                sshagent(['deploy-ssh']) {
-                    sh '''
-                        ssh moussa@$PREPROD "set -e
-                            docker pull $IMAGE
-                            docker rm -f covoit-preprod 2>/dev/null || true
-                            docker run -d --name covoit-preprod --restart=unless-stopped -p 8080:8080 $IMAGE"
-                    '''
+                // Le mot de passe de la base est ajoute en tete du script envoye sur l'entree standard :
+                // il n'apparait ni dans les logs Jenkins ni dans la ligne de commande sur le serveur.
+                withCredentials([string(credentialsId: 'db-password-preprod', variable: 'DB_PASSWORD')]) {
+                    sshagent(['deploy-ssh']) {
+                        sh '''#!/bin/bash
+                            set -eo pipefail
+                            { printf 'DB_PASSWORD=%q\n' "$DB_PASSWORD"; cat deploy/deployer.sh; } \
+                                | ssh moussa@$PREPROD bash -s -- covoit-preprod $IMAGE
+                        '''
+                    }
                 }
                 // Attend que WildFly ait deploye l'application (2 minutes max)
                 sh '''
@@ -97,45 +105,46 @@ pipeline {
                 ok 'Deployer en prod'
             }
             steps {
-                sshagent(['deploy-ssh']) {
-                    sh '''
-                        # Image actuellement en prod, gardee pour un eventuel retour arriere
-                        PREVIOUS=$(ssh moussa@$PROD "docker inspect --format '{{.Config.Image}}' covoit-prod 2>/dev/null" || true)
-                        echo "Version en prod avant deploiement : ${PREVIOUS:-aucune}"
+                withCredentials([string(credentialsId: 'db-password-prod', variable: 'DB_PASSWORD')]) {
+                    sshagent(['deploy-ssh']) {
+                        sh '''#!/bin/bash
+                            # Image actuellement en prod, gardee pour un eventuel retour arriere
+                            PREVIOUS=$(ssh moussa@$PROD "docker inspect --format '{{.Config.Image}}' covoit-prod 2>/dev/null" || true)
+                            echo "Version en prod avant deploiement : ${PREVIOUS:-aucune}"
 
-                        deployer() {
-                            ssh moussa@$PROD "set -e
-                                docker pull $1
-                                docker rm -f covoit-prod 2>/dev/null || true
-                                docker run -d --name covoit-prod --restart=unless-stopped -p 8080:8080 $1"
-                        }
+                            deployer() {
+                                { printf 'DB_PASSWORD=%q\n' "$DB_PASSWORD"; cat deploy/deployer.sh; } \
+                                    | ssh moussa@$PROD bash -s -- covoit-prod "$1"
+                            }
 
-                        attendre() {
-                            for i in $(seq 1 60); do
-                                code=$(curl -s -o /dev/null -w "%{http_code}" http://$PROD:8080/covoiturage/ || true)
-                                if [ "$code" = "200" ]; then
-                                    echo "Prod OK apres $((i * 2)) s"
-                                    return 0
-                                fi
-                                sleep 2
-                            done
-                            echo "Prod injoignable (dernier code HTTP : $code)"
-                            return 1
-                        }
+                            attendre() {
+                                for i in $(seq 1 60); do
+                                    code=$(curl -s -o /dev/null -w "%{http_code}" http://$PROD:8080/covoiturage/ || true)
+                                    if [ "$code" = "200" ]; then
+                                        echo "Prod OK apres $((i * 2)) s"
+                                        return 0
+                                    fi
+                                    sleep 2
+                                done
+                                echo "Prod injoignable (dernier code HTTP : $code)"
+                                return 1
+                            }
 
-                        deployer "$IMAGE"
-                        if attendre; then
-                            exit 0
-                        fi
+                            # Un echec du deploiement lui-meme (pull rate...) mene aussi au retour arriere :
+                            # sinon l'ancien conteneur, toujours en place, ferait croire a un succes.
+                            if deployer "$IMAGE" && attendre; then
+                                exit 0
+                            fi
 
-                        # La nouvelle version ne repond pas : retour a la version precedente
-                        if [ -n "$PREVIOUS" ]; then
-                            echo "Rollback vers $PREVIOUS"
-                            deployer "$PREVIOUS"
-                            attendre
-                        fi
-                        exit 1
-                    '''
+                            # La nouvelle version ne repond pas : retour a la version precedente
+                            if [ -n "$PREVIOUS" ]; then
+                                echo "Rollback vers $PREVIOUS"
+                                deployer "$PREVIOUS"
+                                attendre
+                            fi
+                            exit 1
+                        '''
+                    }
                 }
             }
         }
@@ -143,9 +152,10 @@ pipeline {
         stage('Charge Locust') {
             steps {
                 // 50 utilisateurs, 5 nouveaux par seconde, pendant 2 minutes.
-                // Locust renvoie un code d'erreur si une requete echoue, ce qui fait echouer l'etape.
+                // L'etape echoue si une requete echoue ou si le 95e centile depasse P95_MAX_MS.
                 sh '''
                     docker run --rm --user "$(id -u):$(id -g)" \
+                        -e P95_MAX_MS=500 -e TAUX_ECHEC_MAX=0 \
                         -v "$WORKSPACE/tests/charge:/mnt/locust" -w /mnt/locust \
                         locustio/locust:2.48.0 \
                         -f locustfile.py --headless -u 50 -r 5 -t 2m \
@@ -154,6 +164,10 @@ pipeline {
             }
             post {
                 always {
+                    // Supprime les comptes crees par le test, meme s'il a echoue
+                    sshagent(['deploy-ssh']) {
+                        sh 'ssh moussa@$PROD bash -s < deploy/nettoyer-charge.sh || true'
+                    }
                     publishHTML(target: [
                         reportDir: 'tests/charge',
                         reportFiles: 'locust-report.html',
@@ -170,6 +184,10 @@ pipeline {
     post {
         success {
             archiveArtifacts artifacts: 'target/covoiturage.war', fingerprint: true
+        }
+        always {
+            // L'image est dans le registre : la copie locale de la VM1 ne sert plus
+            sh 'docker rmi $IMAGE 2>/dev/null || true'
         }
     }
 }

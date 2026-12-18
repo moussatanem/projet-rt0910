@@ -1,2 +1,3 @@
 *
 !target/covoiturage.war
+!docker/datasource.cli

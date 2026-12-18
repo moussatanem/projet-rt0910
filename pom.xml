@@ -25,14 +25,7 @@
             <version>${jakartaee.version}</version>
             <scope>provided</scope>
         </dependency>
-        
-        <!-- Base de données H2 (pour le développement/tests) -->
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <version>2.2.224</version>
-        </dependency>
-        
+
         <!-- Hibernate ORM -->
         <dependency>
             <groupId>org.hibernate.orm</groupId>

@@ -14,7 +14,7 @@ def base_url():
 
 
 def nouvel_email(prefixe):
-    # La base H2 est en memoire : chaque test cree ses propres utilisateurs
+    # La base est persistante : chaque test cree ses propres utilisateurs
     # avec un email unique pour ne pas dependre des tests precedents.
     return f"{prefixe}-{uuid.uuid4().hex[:8]}@test.local"
 

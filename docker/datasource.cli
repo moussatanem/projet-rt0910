@@ -1,0 +1,21 @@
+# Configure WildFly pour PostgreSQL, une seule fois, a la construction de l'image.
+# Les ${env.X} restent des expressions : WildFly les lit au demarrage du conteneur,
+# la meme image sert donc en preprod et en prod.
+embed-server --std-out=echo --server-config=standalone.xml
+
+module add --name=org.postgresql --resources=/tmp/postgresql.jar --dependencies=javax.api,jakarta.transaction.api
+
+/subsystem=datasources/jdbc-driver=postgresql:add(driver-module-name=org.postgresql,driver-xa-datasource-class-name=org.postgresql.xa.PGXADataSource)
+
+data-source add --name=CovoitDS \
+    --jndi-name=java:jboss/datasources/CovoitDS \
+    --driver-name=postgresql \
+    --connection-url=jdbc:postgresql://${env.DB_HOST:localhost}:${env.DB_PORT:5432}/${env.DB_NAME:covoit} \
+    --user-name=${env.DB_USER:covoit} \
+    --password=${env.DB_PASSWORD:covoit} \
+    --validate-on-match=true \
+    --background-validation=false \
+    --valid-connection-checker-class-name=org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLValidConnectionChecker \
+    --exception-sorter-class-name=org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLExceptionSorter
+
+stop-embedded-server

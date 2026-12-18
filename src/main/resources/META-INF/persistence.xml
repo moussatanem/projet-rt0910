@@ -6,6 +6,8 @@
     
     <persistence-unit name="covoitPU" transaction-type="JTA">
         <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
+        <!-- Datasource PostgreSQL creee dans l'image Docker (docker/datasource.cli) -->
+        <jta-data-source>java:jboss/datasources/CovoitDS</jta-data-source>
         
         <!-- Liste des entités -->
         <class>com.covoit.model.Utilisateur</class>
@@ -15,12 +17,10 @@
         <class>com.covoit.model.Notation</class>
         
         <properties>
-            <!-- Ces propriétés dépendront de votre serveur d'application (Wildfly, GlassFish, Payara, TomEE) -->
-            <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
-            <property name="hibernate.show_sql" value="true"/>
-            <property name="hibernate.format_sql" value="true"/>
-            <!-- À configurer selon la Datasource de votre serveur -->
-            <!-- <property name="jakarta.persistence.jtaDataSource" value="java:jboss/datasources/ExampleDS" /> -->
+            <!-- La base est persistante : on fait evoluer le schema sans effacer les donnees -->
+            <property name="hibernate.hbm2ddl.auto" value="update"/>
+            <!-- Pas de SQL dans les logs : sous charge, il remplirait le disque -->
+            <property name="hibernate.show_sql" value="false"/>
         </properties>
     </persistence-unit>
 </persistence>
